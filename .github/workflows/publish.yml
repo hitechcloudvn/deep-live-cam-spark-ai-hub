@@ -11,7 +11,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/waxacabytes/deep-live-cam-spark-ai-hub
+  IMAGE: ghcr.io/hitechcloud-vietnam/deep-live-cam-spark-ai-hub
 
 jobs:
   build:
