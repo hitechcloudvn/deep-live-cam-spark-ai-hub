@@ -1,23 +1,59 @@
-name: Publish Image
+# Build image on GitHub Actions, auto-create tags and GitHub Releases.
+# Build ảnh trên GitHub Actions, tự động tạo tag và GitHub Release.
+#
+# - Push to main / Đẩy lên nhánh main: build image + auto bump patch tag (v1.0.0, v1.0.1, ...)
+# - Push tag v* / Đẩy tag v*: build image with that tag + release / build ảnh với tag đó + release
+# - workflow_dispatch: run manually with optional explicit version / chạy tay với phiên bản tuỳ chọn
+#
+# NOTE: no local build required — CI/CD does the build and publishes tags/releases.
+# Lưu ý: KHÔNG cần build local — CI/CD tự build và phát hành tag/release.
+
+name: Build & Release
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version / Phiên bản (e.g. v1.2.3). Empty = auto patch bump / Để trống = tự tăng patch"
+        required: false
 
 permissions:
-  contents: read
-  packages: write
+  contents: write   # create tags + releases / tạo tag + release
+  packages: write   # push image to GHCR / đẩy ảnh lên GHCR
 
 env:
-  IMAGE: ghcr.io/hitechcloud-vietnam/deep-live-cam-spark-ai-hub
+  IMAGE: ghcr.io/hitechcloudvn/deep-live-cam-spark-ai-hub
 
 jobs:
-  build:
+  build-release:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history for version calculation / đủ lịch sử để tính phiên bản
+
+      # Compute release version / Tính phiên bản phát hành
+      - name: Compute version / Tính phiên bản
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            V="$GITHUB_REF_NAME"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            V="${{ github.event.inputs.version }}"
+          else
+            latest=$(git tag -l 'v*' --sort=-v:refname | head -n1 || true)
+            if [[ -z "$latest" ]]; then
+              V="v1.0.0"
+            else
+              IFS=. read -r maj min pat <<< "${latest#v}"
+              V="v${maj}.${min}.$((pat + 1))"
+            fi
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Computed version / Phiên bản tính được: $V"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -34,8 +70,9 @@ jobs:
           tags: |
             type=raw,value=latest
             type=sha,prefix=sha-
-            type=ref,event=tag
+            type=raw,value=${{ steps.version.outputs.version }}
 
+      # Build and push image (linux/arm64 for DGX Spark) / Build và đẩy ảnh (linux/arm64 cho DGX Spark)
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -45,3 +82,24 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
           cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max
+
+      # Create tag (if missing) and GitHub Release / Tạo tag (nếu chưa có) và GitHub Release
+      - name: Create tag and GitHub Release / Tạo tag và GitHub Release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="${{ steps.version.outputs.version }}"
+          if ! git rev-parse -q --verify "refs/tags/$V" >/dev/null; then
+            git tag "$V" "$GITHUB_SHA"
+            git push origin "refs/tags/$V"
+            echo "Created tag / Đã tạo tag: $V"
+          fi
+          if gh release view "$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $V already exists / Release $V đã tồn tại"
+          else
+            gh release create "$V" --repo "$GITHUB_REPOSITORY" \
+              --title "$V" \
+              --generate-notes
+            echo "Created release / Đã tạo release: $V"
+          fi

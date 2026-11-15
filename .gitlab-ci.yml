@@ -1,0 +1,25 @@
+# GitLab CI: publish a GitLab Release whenever a tag is pushed.
+# GitLab CI: phát hành GitLab Release mỗi khi có tag được đẩy lên.
+#
+# The container image is built on GitHub Actions (see .github/workflows/publish.yml).
+# Ảnh container được build trên GitHub Actions (xem .github/workflows/publish.yml).
+# Tags are mirrored from GitHub or pushed directly / Tag được mirror từ GitHub hoặc đẩy trực tiếp.
+
+stages:
+  - release
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - echo "Creating GitLab Release $CI_COMMIT_TAG / Đang tạo GitLab Release $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: $CI_COMMIT_TAG
+    description: |
+      Release $CI_COMMIT_TAG of deep-live-cam-spark-ai-hub.
+      Phát hành $CI_COMMIT_TAG của deep-live-cam-spark-ai-hub.
+
+      Container image / Ảnh container: `ghcr.io/hitechcloudvn/deep-live-cam-spark-ai-hub:$CI_COMMIT_TAG`
